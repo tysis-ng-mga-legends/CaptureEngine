@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-const windowSize = 8
+const windowSize = 7
 
 var infrastructurePorts = map[uint16]bool{
 	53:   true,
