@@ -5,12 +5,18 @@ import (
 	"capture_engine/internal/sender"
 	"fmt"
 	"log"
+	"os"
 	"time"
 )
 
 func main() {
-	// Sniff directly on the Wi-Fi hotspot interface
-	device := "wlan0"
+	device := os.Getenv("PPQOS_CAPTURE_DEVICE")
+	if device == "" {
+		log.Fatal("[FATAL] PPQOS_CAPTURE_DEVICE is not set. " +
+			"Set it to the capture interface (e.g. export PPQOS_CAPTURE_DEVICE=wlan0). " +
+			"Refusing to default to avoid capturing on the wrong interface.")
+	}
+
 	snaplen := int32(1024)
 	promisc := false
 	timeout := 1 * time.Second

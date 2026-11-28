@@ -23,21 +23,49 @@ func PacketCapture(device string, snaplen int32, promisc bool, timeout time.Dura
 		log.Printf("Warning: failed to set BPF filter: %v", err)
 	}
 
+	done := make(chan struct{})
+	defer close(done)
+
+	// Periodic libpcap drop stats logging
+	go func() {
+		ticker := time.NewTicker(30 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ticker.C:
+				stats, err := handle.Stats()
+				if err != nil {
+					log.Printf("[PCAP STATS] error reading stats: %v", err)
+					continue
+				}
+				if stats.PacketsDropped > 0 {
+					log.Printf("[PCAP WARN] recv=%d drop=%d ifdrop=%d",
+						stats.PacketsReceived, stats.PacketsDropped, stats.PacketsIfDropped)
+				} else {
+					log.Printf("[PCAP STATS] recv=%d drop=%d ifdrop=%d",
+						stats.PacketsReceived, stats.PacketsDropped, stats.PacketsIfDropped)
+				}
+			}
+		}
+	}()
+
 	packetSource := gopacket.NewPacketSource(handle, handle.LinkType())
 	for packet := range packetSource.Packets() {
 		metadata := packet.Metadata()
-		flowID, ProtoType, isAppData, payloadLen := ClassifyAndFilterPacket(packet)
-		if !isAppData {
+		flowID, protoType, _, payloadLen, isTCPSYN := ClassifyAndFilterPacket(packet)
+		if protoType == "" {
 			continue
 		}
 
 		packetData := PacketData{
 			SourceIP:   flowID.SrcIP,
 			SourcePort: flowID.SrcPort,
-			Protocol:   string(ProtoType),
+			Protocol:   string(protoType),
 			Timestamp:  int64(metadata.Timestamp.UnixMicro()),
-			Length:     metadata.Length,
 			PayloadLen: payloadLen,
+			IsTCPSYN:   isTCPSYN,
 		}
 
 		orchestrator.IncrementPacketCount(flowID, packetData)
@@ -45,11 +73,11 @@ func PacketCapture(device string, snaplen int32, promisc bool, timeout time.Dura
 	return nil
 }
 
-func ClassifyAndFilterPacket(packet gopacket.Packet) (FlowID, ProtocolType, bool, int) {
+func ClassifyAndFilterPacket(packet gopacket.Packet) (FlowID, ProtocolType, bool, int, bool) {
 	var flowID FlowID
 	netlayer := packet.NetworkLayer()
 	if netlayer == nil {
-		return flowID, "", false, 0
+		return flowID, "", false, 0, false
 	}
 	netflow := netlayer.NetworkFlow()
 	flowID.SrcIP = netflow.Src().String()
@@ -62,17 +90,18 @@ func ClassifyAndFilterPacket(packet gopacket.Packet) (FlowID, ProtocolType, bool
 		flowID.Protocol = "TCP"
 		payload := tcp.Payload
 		payloadLen := len(payload)
+		isTCPSYN := tcp.SYN && !tcp.ACK
 
 		if isTLS(payload) {
 			if isTLSAppData(payload) {
-				return flowID, ProtoTLS, true, payloadLen
+				return flowID, ProtoTLS, true, payloadLen, isTCPSYN
 			}
-			return flowID, ProtoTLS, false, payloadLen
+			return flowID, ProtoTLS, false, payloadLen, isTCPSYN
 		}
 		if isPlainTCPAppData(tcp) {
-			return flowID, ProtoTCP, true, payloadLen
+			return flowID, ProtoTCP, true, payloadLen, isTCPSYN
 		}
-		return flowID, ProtoTCP, false, payloadLen
+		return flowID, ProtoTCP, false, payloadLen, isTCPSYN
 
 	} else if udpLayer := packet.Layer(layers.LayerTypeUDP); udpLayer != nil {
 		udp, _ := udpLayer.(*layers.UDP)
@@ -84,14 +113,14 @@ func ClassifyAndFilterPacket(packet gopacket.Packet) (FlowID, ProtocolType, bool
 
 		if isQUIC(payload) {
 			if isQUICAppData(payload) {
-				return flowID, ProtoQUIC, true, payloadLen
+				return flowID, ProtoQUIC, true, payloadLen, false
 			}
-			return flowID, ProtoQUIC, false, payloadLen
+			return flowID, ProtoQUIC, false, payloadLen, false
 		}
 		if len(payload) > 0 {
-			return flowID, ProtoUDP, true, payloadLen
+			return flowID, ProtoUDP, true, payloadLen, false
 		}
-		return flowID, ProtoUDP, false, payloadLen
+		return flowID, ProtoUDP, false, payloadLen, false
 	}
-	return flowID, "", false, 0
+	return flowID, "", false, 0, false
 }
