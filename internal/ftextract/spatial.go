@@ -1,21 +1,18 @@
 package ftextract
 
-import (
-	"math"
-)
+import "math"
 
-// StatsResult holds descriptive statistics for 1D numerical feature sets
+// StatsResult holds descriptive statistics for 1D numerical feature sets.
 type StatsResult struct {
-	Mean float32
-	Std  float32
-	Min  float32
-	Max  float32
-	Sum  float32
-	CV   float32
+	Mean float64
+	Std  float64
+	Min  float64
+	Max  float64
+	CV   float64
 }
 
-// CalcStats computes mean, sample std (ddof=1), min, max, sum, and cv across a float32 slice
-func CalcStats(data []float32) StatsResult {
+// CalcStats computes mean, sample std (ddof=1), min, max, and cv across a float64 slice.
+func CalcStats(data []float64) StatsResult {
 	n := len(data)
 	if n == 0 {
 		return StatsResult{}
@@ -23,7 +20,7 @@ func CalcStats(data []float32) StatsResult {
 
 	minVal := data[0]
 	maxVal := data[0]
-	sumVal := float32(0.0)
+	sumVal := 0.0
 
 	for _, v := range data {
 		if v < minVal {
@@ -35,21 +32,21 @@ func CalcStats(data []float32) StatsResult {
 		sumVal += v
 	}
 
-	meanVal := sumVal / float32(n)
+	meanVal := sumVal / float64(n)
 
 	// Sample standard deviation (ddof=1 to match Python numpy.std(ddof=1))
-	stdVal := float32(0.0)
+	stdVal := 0.0
 	if n >= 2 {
-		var sumSquares float32
+		sumSquares := 0.0
 		for _, v := range data {
 			diff := v - meanVal
 			sumSquares += diff * diff
 		}
-		stdVal = float32(math.Sqrt(float64(sumSquares / float32(n-1))))
+		stdVal = math.Sqrt(sumSquares / float64(n-1))
 	}
 
-	cvVal := float32(0.0)
-	if meanVal != 0 {
+	cvVal := 0.0
+	if meanVal != 0.0 {
 		cvVal = stdVal / meanVal
 	}
 
@@ -58,12 +55,6 @@ func CalcStats(data []float32) StatsResult {
 		Std:  stdVal,
 		Min:  minVal,
 		Max:  maxVal,
-		Sum:  sumVal,
 		CV:   cvVal,
 	}
-}
-
-// ExtractFrameFeatures provides backwards compatibility for existing calls
-func ExtractFrameFeatures(frameLens []float32) StatsResult {
-	return CalcStats(frameLens)
 }

@@ -23,10 +23,46 @@ func PacketCapture(device string, snaplen int32, promisc bool, timeout time.Dura
 		log.Printf("Warning: failed to set BPF filter: %v", err)
 	}
 
+	done := make(chan struct{})
+	defer close(done)
+
+	// Periodic libpcap drop stats logging
+	go func() {
+		ticker := time.NewTicker(30 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ticker.C:
+				stats, err := handle.Stats()
+				if err != nil {
+					log.Printf("[PCAP STATS] error reading stats: %v", err)
+					continue
+				}
+				if stats.PacketsDropped > 0 {
+					log.Printf("[PCAP WARN] recv=%d drop=%d ifdrop=%d",
+						stats.PacketsReceived, stats.PacketsDropped, stats.PacketsIfDropped)
+				} else {
+					log.Printf("[PCAP STATS] recv=%d drop=%d ifdrop=%d",
+						stats.PacketsReceived, stats.PacketsDropped, stats.PacketsIfDropped)
+				}
+			}
+		}
+	}()
+
 	packetSource := gopacket.NewPacketSource(handle, handle.LinkType())
 	for packet := range packetSource.Packets() {
 		metadata := packet.Metadata()
-		flowID, ProtoType, isAppData, payloadLen := ClassifyAndFilterPacket(packet)
+		flowID, protoType, isAppData, payloadLen := ClassifyAndFilterPacket(packet)
+		if protoType == "" {
+			continue
+		}
+
+		// Record Packet 1 arrival timestamp BEFORE eligibility filtering discards handshakes
+		timestamp := int64(metadata.Timestamp.UnixMicro())
+		orchestrator.RecordFirstSeen(flowID, timestamp)
+
 		if !isAppData {
 			continue
 		}
@@ -34,9 +70,8 @@ func PacketCapture(device string, snaplen int32, promisc bool, timeout time.Dura
 		packetData := PacketData{
 			SourceIP:   flowID.SrcIP,
 			SourcePort: flowID.SrcPort,
-			Protocol:   string(ProtoType),
-			Timestamp:  int64(metadata.Timestamp.UnixMicro()),
-			Length:     metadata.Length,
+			Protocol:   string(protoType),
+			Timestamp:  timestamp,
 			PayloadLen: payloadLen,
 		}
 
